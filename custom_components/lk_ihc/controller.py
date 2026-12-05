@@ -84,6 +84,41 @@ def last_transport_error(controller: Any) -> Exception | None:
         return None
 
 
+def watch_logins(controller: IHCController, on_login: Callable[[], None]) -> bool:
+    """Call on_login after each time the sdk has had to log in again, and say whether it could.
+
+    The sdk logs in again on its own when a request fails, as every request does while the controller
+    is restarting after a power cut. It then asks for its notifications again, but never checks that
+    the controller took them - and a controller that has only just started answers before it has
+    loaded its project. A login again is the one sign the sdk gives that the controller went away.
+    """
+    try:
+        original = controller.re_authenticate
+    except AttributeError:  # a different sdk version
+        _LOGGER.debug("Could not watch the IHC controller's logins")
+        return False
+
+    def re_authenticate(*args: Any, **kwargs: Any) -> bool:
+        logged_in = original(*args, **kwargs)
+        if logged_in:
+            on_login()
+        return logged_in
+
+    controller.re_authenticate = re_authenticate
+    return True
+
+
+def read_project_revision(controller: IHCController) -> tuple[Any, Any] | None:
+    """The revision of the project the controller runs, or None if it could not be read.
+
+    It changes with every upload from IHC Visual, even of an unchanged project. Call it in an executor.
+    """
+    info = controller.client.get_project_info()
+    if not info:
+        return None
+    return (info.get("projectMajorRevision"), info.get("projectMinorRevision"))
+
+
 def create_controller(url: str, username: str, password: str) -> IHCController:
     """Build the sdk's controller, with its HTTP timeout. Call it in an executor.
 
@@ -108,6 +143,10 @@ class IHCConnection:
         self._values: dict[int, Any] = {}
         self.info: dict[str, Any] = {}
         self.read_only = True
+        self._closed = False
+        self._on_restart: Callable[[], None] | None = None
+        self._project_revision: tuple[Any, Any] | None = None
+        watch_logins(controller, self._on_login)
 
     @classmethod
     async def async_create(cls, hass: HomeAssistant, url: str, username: str, password: str) -> IHCConnection:
@@ -151,7 +190,16 @@ class IHCConnection:
             raise IHCConnectError("The IHC controller did not send the project in time") from err
         if not project:
             raise IHCConnectError("The IHC controller did not return a project")
+        self._project_revision = await self._async_project_revision()
         return project
+
+    async def _async_project_revision(self) -> tuple[Any, Any] | None:
+        """Read the project's revision, or None if the controller would not say."""
+        try:
+            return await self.hass.async_add_executor_job(read_project_revision, self._controller)
+        except Exception:  # noqa: BLE001 - not knowing is not a failure, it only skips one check
+            _LOGGER.debug("Could not read the IHC project's revision", exc_info=True)
+            return None
 
     async def async_status(self) -> ControllerStatus:
         """Read what the controller says about itself, in an executor.
@@ -165,8 +213,47 @@ class IHCConnection:
             _LOGGER.debug("Could not read the controller's own status", exc_info=True)
             return ControllerStatus()
 
+    # --- noticing a restart -------------------------------------------------
+
+    # After either of these the controller's notifications cannot be trusted, and nothing in the sdk
+    # says so: entities stop updating with no error anywhere, while commands keep working. Reading
+    # everything again from the start is the one way back that is certain - the same thing a reload
+    # by hand does, and it picks up a new project as well.
+
+    @callback
+    def async_on_restart(self, on_restart: Callable[[], None]) -> None:
+        """Call on_restart, once, when the controller has restarted or loaded a new project."""
+        self._on_restart = on_restart
+
+    async def async_check_project(self) -> None:
+        """Tell the entry if the controller has loaded a new project since this connection read it.
+
+        An upload from IHC Visual re-initialises the controller for some seconds: it drops every
+        notification but keeps the session, so the sdk's long poll goes on answering, empty, and the
+        sdk never notices. The project's revision is the one thing that shows it happened.
+        """
+        if self._closed or self._on_restart is None or self._project_revision is None:
+            return
+        revision = await self._async_project_revision()
+        if revision is not None and revision != self._project_revision:
+            self._async_restarted("loaded a new project")
+
+    def _on_login(self) -> None:
+        """Hear of a new login from the sdk, on whichever thread made it."""
+        self.hass.loop.call_soon_threadsafe(self._async_restarted, "needed a new login, as after a restart")
+
+    @callback
+    def _async_restarted(self, what: str) -> None:
+        """Tell the entry, once and unless it is closing, that the controller should be read again."""
+        if self._closed or self._on_restart is None:
+            return
+        on_restart, self._on_restart = self._on_restart, None
+        _LOGGER.warning("The IHC controller at %s %s; reading it again", self.url, what)
+        on_restart()
+
     async def async_close(self) -> None:
         """Stop notifications and log out."""
+        self._closed = True
         self._listeners.clear()
         await self.hass.async_add_executor_job(self._controller.disconnect)
 

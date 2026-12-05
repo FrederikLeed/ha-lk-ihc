@@ -15,6 +15,7 @@ from custom_components.lk_ihc.controller import (
     IHCConnection,
     IHCReadOnlyError,
     apply_http_timeout,
+    watch_logins,
 )
 
 from .conftest import FakeIHCController
@@ -214,3 +215,70 @@ async def test_timer_and_time_commands(connection):
     await connection.async_set_timer(1, 1500)
     await connection.async_set_time(2, 6, 45, 30)
     assert FakeIHCController.instances[-1].commands == [("timer", 1, 1500), ("time", 2, (6, 45, 30))]
+
+
+async def test_new_login_is_reported_once(hass: HomeAssistant, connection):
+    """When the sdk has to log in again, perhaps after a restart, the entry hears of it - once."""
+    await connection.async_connect()
+    calls: list[None] = []
+    connection.async_on_restart(lambda: calls.append(None))
+    fake = FakeIHCController.instances[-1]
+
+    # Made from the sdk's notify thread, as it would be after a failed poll.
+    thread = threading.Thread(target=fake.re_authenticate, kwargs={"notify": True})
+    thread.start()
+    thread.join()
+    await hass.async_block_till_done()
+    assert calls == [None]
+
+    fake.re_authenticate()
+    await hass.async_block_till_done()
+    assert calls == [None]
+
+
+async def test_failed_login_is_not_reported(hass: HomeAssistant, connection):
+    """Until the controller takes the login again, there is nothing to read again."""
+    await connection.async_connect()
+    calls: list[None] = []
+    connection.async_on_restart(lambda: calls.append(None))
+    fake = FakeIHCController.instances[-1]
+    fake.auth_result = False
+    fake.re_authenticate()
+    await hass.async_block_till_done()
+    assert calls == []
+
+
+async def test_no_report_after_close(hass: HomeAssistant, connection):
+    """A login the sdk makes while the connection is closing is not a reason to reload."""
+    await connection.async_connect()
+    calls: list[None] = []
+    connection.async_on_restart(lambda: calls.append(None))
+    await connection.async_close()
+    FakeIHCController.instances[-1].re_authenticate()
+    await hass.async_block_till_done()
+    assert calls == []
+
+
+async def test_watch_logins_on_another_sdk():
+    """An sdk without re_authenticate is not a reason to fail setup."""
+    assert watch_logins(object(), lambda: None) is False
+
+
+async def test_new_project_is_reported(hass: HomeAssistant, connection):
+    """An upload from IHC Visual keeps the session but drops the notifications: its revision shows it."""
+    await connection.async_connect()
+    await connection.async_project()
+    calls: list[None] = []
+    connection.async_on_restart(lambda: calls.append(None))
+    client = FakeIHCController.instances[-1].client
+
+    await connection.async_check_project()
+    assert calls == []
+
+    client.project_revision = None  # the controller did not answer: no reason to reload
+    await connection.async_check_project()
+    assert calls == []
+
+    client.project_revision = (286467107, 85207343)
+    await connection.async_check_project()
+    assert calls == [None]
