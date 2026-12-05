@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_URL, CONF_USERNAME, Platform
@@ -12,10 +13,11 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
 from .actions import async_register_actions
-from .const import CONF_READ_ONLY, DEFAULT_READ_ONLY, DOMAIN
+from .const import CONF_READ_ONLY, DEFAULT_READ_ONLY, DOMAIN, PROJECT_CHECK_INTERVAL
 from .controller import IHCAuthError, IHCConnectError, IHCConnection
 from .logic import Logic, parse_logic, parse_resource_ids
 from .project import Project, parse_project
@@ -118,6 +120,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: IHCConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    # After a restart of the controller, or a new project, its notifications cannot be trusted: read
+    # it all again. Set only now, so a login the sdk needs while setting up is not a reason to reload.
+    connection.async_on_restart(lambda: hass.config_entries.async_schedule_reload(entry.entry_id))
+
+    async def _async_check_project(_now: datetime) -> None:
+        await connection.async_check_project()
+
+    entry.async_on_unload(
+        async_track_time_interval(
+            hass, _async_check_project, timedelta(seconds=PROJECT_CHECK_INTERVAL), cancel_on_shutdown=True
+        )
+    )
     return True
 
 

@@ -68,8 +68,16 @@ class FakeIHCController:
         def __init__(self) -> None:
             self.connection = self._Connection()
 
+            self.project_revision = (286467107, 85198379)
+
         def get_system_info(self) -> dict[str, Any]:
             return dict(SYSTEM_INFO)
+
+        def get_project_info(self) -> dict[str, Any] | bool:
+            if self.project_revision is None:  # the sdk's answer when the request failed
+                return False
+            major, minor = self.project_revision
+            return {"projectMajorRevision": major, "projectMinorRevision": minor}
 
         class _Connection:
             """The sdk's transport, which remembers the exception it swallowed last."""
@@ -86,6 +94,10 @@ class FakeIHCController:
 
     def get_project(self) -> str | None:
         return self.project
+
+    def re_authenticate(self, notify: bool = False) -> bool:
+        """What the sdk does itself when a request fails: log in again, retrying for a while."""
+        return self.authenticate()
 
     def disconnect(self) -> None:
         self.disconnected = True

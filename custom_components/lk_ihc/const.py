@@ -20,6 +20,8 @@ CONNECT_TIMEOUT: Final = 30
 COMMAND_TIMEOUT: Final = 10
 # Seconds any single HTTP request to the controller may take. The sdk sets none of its own.
 HTTP_TIMEOUT: Final = 20
+# Seconds between looks at the project's revision, which is how an upload from IHC Visual shows.
+PROJECT_CHECK_INTERVAL: Final = 30
 
 # The event types a key on a wall switch fires - see gestures.py for what each one means. press is
 # the one there has always been; short_release, long_press and long_release are the names Home

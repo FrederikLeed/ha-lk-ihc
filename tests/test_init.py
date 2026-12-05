@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, CONF_PASSWORD, SERVICE_TURN_ON, Platform
@@ -9,9 +11,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.lk_ihc.const import CONF_READ_ONLY, DOMAIN
+from custom_components.lk_ihc.const import CONF_READ_ONLY, DOMAIN, PROJECT_CHECK_INTERVAL
 from custom_components.lk_ihc.controller import IHCReadOnlyError
 
 from .conftest import SERIAL, controller_of
@@ -50,6 +53,36 @@ async def test_disabled_entities_are_registered_but_not_created(hass: HomeAssist
     assert entry is not None
     assert entities.async_get(entry).disabled_by is er.RegistryEntryDisabler.INTEGRATION
     assert hass.states.get(entry) is None
+
+
+async def test_new_login_reloads_the_entry(hass: HomeAssistant, setup_entry: MockConfigEntry):
+    """After a restart of the controller the entry is read again, so entities follow the house again.
+
+    Reported in #9: after a power cut, or a new project uploaded from IHC Visual, entities stopped
+    updating until the entry was reloaded by hand.
+    """
+    before = controller_of(setup_entry)
+    assert before.re_authenticate(notify=True) is True
+    await hass.async_block_till_done()
+
+    after = controller_of(setup_entry)
+    assert after is not before
+    assert before.disconnected is True
+    assert setup_entry.state is ConfigEntryState.LOADED
+    assert after.notifications  # subscribed again, on the new connection
+
+
+async def test_new_project_reloads_the_entry(hass: HomeAssistant, setup_entry: MockConfigEntry):
+    """An upload from IHC Visual is noticed by its project revision, and the entry is read again."""
+    before = controller_of(setup_entry)
+    before.client.project_revision = (286467107, 85207343)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=PROJECT_CHECK_INTERVAL + 1))
+    await hass.async_block_till_done()
+
+    after = controller_of(setup_entry)
+    assert after is not before
+    assert before.disconnected is True
+    assert setup_entry.state is ConfigEntryState.LOADED
 
 
 async def test_unload_disconnects(hass: HomeAssistant, setup_entry: MockConfigEntry):
