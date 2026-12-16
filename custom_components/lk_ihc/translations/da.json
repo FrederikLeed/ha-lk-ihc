@@ -28,7 +28,8 @@
     },
     "error": {
       "cannot_connect": "Kunne ikke få forbindelse til controlleren på den adresse.",
-      "invalid_auth": "Controlleren afviste brugernavn og adgangskode."
+      "invalid_auth": "Controlleren afviste brugernavn og adgangskode.",
+      "bad_response": "Controlleren svarede, men ikke med et IHC-login (en HTTP-fejl). Tjek adressen. En controller med firmware ældre end 2.7 skal måske opdateres."
     },
     "abort": {
       "already_configured": "Denne controller er allerede sat op.",

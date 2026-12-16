@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +12,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.lk_ihc.controller import (
     IHCAuthError,
+    IHCBadResponseError,
     IHCConnectError,
     IHCConnection,
     IHCReadOnlyError,
@@ -60,6 +62,27 @@ async def test_login_that_never_arrived_is_not_a_refusal(connection):
     fake.auth_result = False
     fake.client.connection.last_exception = OSError("no route to host")
     with pytest.raises(IHCConnectError, match="192.0.2.10"):
+        await connection.async_connect()
+
+
+async def test_http_error_to_the_login_is_not_a_refusal(connection):
+    """A non-200 answer to the login means the password was never judged, so it is not an auth error.
+
+    Seen with a wrong address and with an IHC controller on firmware 2.6, which reported a refused
+    password for a login that was correct in IHC Administrator.
+    """
+    FakeIHCController.instances[-1].auth_http_status = 404
+    with pytest.raises(IHCBadResponseError, match="HTTP 404") as err:
+        await connection.async_connect()
+    assert err.value.status == 404
+
+
+async def test_old_http_error_does_not_follow_the_next_login(connection):
+    """The sdk keeps its last non-200 response; a later refusal must not be blamed on it."""
+    fake = FakeIHCController.instances[-1]
+    fake.client.connection.last_response = SimpleNamespace(status_code=500)
+    fake.auth_result = False
+    with pytest.raises(IHCAuthError):
         await connection.async_connect()
 
 

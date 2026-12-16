@@ -22,6 +22,13 @@ et dansk produkt, og brugerne er det stort set alle. Kode, docstrings og commit-
 
 ## Nuværende tilstand
 
+- v0.9.4: En bruger med en gammel controller (software 2.6.122 fra 2008) fik «Controlleren afviste brugernavn og
+  adgangskode», selvom login virkede i IHC Administrator. ihcsdk's `soap_action` returnerer False for ethvert
+  HTTP-svar ≠ 200 uden at gemme en exception, så en 404/500 på login lignede en afvist kode. Det svar ligger i
+  `connection.last_response`, som ikke nulstilles mellem kald; den ryddes nu før login, og et ikke-200-svar giver
+  `IHCBadResponseError` (fejlen `bad_response` i config flow, en advarsel med HTTP-status i loggen). Bemærk også:
+  ihcsdk bruger kun Schneider-certifikatet (`ihc3.crt`) til https; de gamle LK-controllere har `ihc.crt` (RSA 1024,
+  SHA-1), som et moderne Home Assistant afviser, så `http://` er vejen for dem.
 - På HACS' standardliste siden 2026-11-04 (hacs/default#11261, godkendt af frenck). Hans ene
   bemærkning — README'en skal føre med HACS-søgningen, ikke et brugerdefineret repository — er rettet.
 - CI efter v0.9.3: `compat/` har tjek, der kun kræver Home Assistant selv (alle moduler importerer,

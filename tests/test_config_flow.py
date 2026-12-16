@@ -57,6 +57,25 @@ async def test_wrong_password(hass: HomeAssistant, fake_controller):
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+async def test_http_error_to_the_login(hass: HomeAssistant, fake_controller):
+    """An HTTP error to the login gets its own message, not "wrong password"."""
+    original = fake_controller.__init__
+
+    def http_error_init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.auth_http_status = 404
+
+    fake_controller.__init__ = http_error_init
+    try:
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+    finally:
+        fake_controller.__init__ = original
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "bad_response"}
+
+
 async def test_controller_not_answering(hass: HomeAssistant, fake_controller):
     """A controller that cannot be reached is reported as such."""
     original = fake_controller.__init__

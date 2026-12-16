@@ -28,7 +28,8 @@
     },
     "error": {
       "cannot_connect": "Could not reach the controller at that address.",
-      "invalid_auth": "The controller refused that username and password."
+      "invalid_auth": "The controller refused that username and password.",
+      "bad_response": "The controller answered, but not with an IHC login (an HTTP error). Check the address. A controller with firmware older than 2.7 may need a firmware update."
     },
     "abort": {
       "already_configured": "This controller is already set up.",

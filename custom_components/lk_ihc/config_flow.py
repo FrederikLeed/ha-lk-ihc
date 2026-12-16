@@ -24,7 +24,7 @@ from .const import (
     DEFAULT_READ_ONLY,
     DOMAIN,
 )
-from .controller import IHCAuthError, IHCConnectError, IHCConnection
+from .controller import IHCAuthError, IHCBadResponseError, IHCConnectError, IHCConnection
 from .project import parse_project
 
 STEP_USER_SCHEMA = vol.Schema(
@@ -60,6 +60,8 @@ class LKIHCConfigFlow(ConfigFlow, domain=DOMAIN):
                 project = parse_project(await connection.async_project())
             except IHCAuthError:
                 errors["base"] = "invalid_auth"
+            except IHCBadResponseError:
+                errors["base"] = "bad_response"
             except IHCConnectError:
                 errors["base"] = "cannot_connect"
             else:
@@ -108,6 +110,8 @@ class LKIHCConfigFlow(ConfigFlow, domain=DOMAIN):
                 await connection.async_connect()
             except IHCAuthError:
                 errors["base"] = "invalid_auth"
+            except IHCBadResponseError:
+                errors["base"] = "bad_response"
             except IHCConnectError:
                 errors["base"] = "cannot_connect"
             else:

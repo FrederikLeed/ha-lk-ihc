@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -59,6 +60,7 @@ class FakeIHCController:
         self.auth_error: Exception | None = None
         self.project: str | None = load_project()
         self.command_result = True
+        self.auth_http_status: int | None = None
         self.client = self._Client()
         FakeIHCController.instances.append(self)
 
@@ -72,15 +74,19 @@ class FakeIHCController:
             return dict(SYSTEM_INFO)
 
         class _Connection:
-            """The sdk's transport, which remembers the exception it swallowed last."""
+            """The sdk's transport, which remembers the exception it swallowed last, and the last non-200 answer."""
 
             def __init__(self) -> None:
                 self.last_exception: Exception | None = None
+                self.last_response: Any = None
 
     # --- the parts the integration uses ---
     def authenticate(self) -> bool:
         if self.auth_error is not None:
             raise self.auth_error
+        if self.auth_http_status is not None:  # like soap_action: a non-200 answer is kept, and False returned
+            self.client.connection.last_response = SimpleNamespace(status_code=self.auth_http_status)
+            return False
         self.authenticated = self.auth_result
         return self.auth_result
 

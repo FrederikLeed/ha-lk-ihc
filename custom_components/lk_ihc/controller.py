@@ -14,6 +14,7 @@ Two rules are enforced here rather than in the platforms, so there is one place 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -36,6 +37,19 @@ class IHCAuthError(HomeAssistantError):
 
 class IHCConnectError(HomeAssistantError):
     """The controller could not be reached, or did not answer in time."""
+
+
+class IHCBadResponseError(IHCConnectError):
+    """Something answered the login, but not with an IHC login reply (an HTTP error status).
+
+    A connection problem rather than a refused password: the username and password were never
+    judged. Seen with a wrong address and with controllers whose firmware is older than 2.7.
+    """
+
+    def __init__(self, message: str, status: int) -> None:
+        """Keep the HTTP status for the log and for the config flow."""
+        super().__init__(message)
+        self.status = status
 
 
 class IHCReadOnlyError(ServiceValidationError):
@@ -84,6 +98,28 @@ def last_transport_error(controller: Any) -> Exception | None:
         return None
 
 
+def last_http_status(controller: Any) -> int | None:
+    """The HTTP status of the sdk's last non-200 answer, if it kept one.
+
+    soap_action returns False for any status other than 200 without raising or recording an
+    exception, so a 404 or 500 to the login would otherwise read as a refused password. It keeps
+    that response in last_response, which is not cleared between requests: clear it with
+    clear_last_response before the request you want to judge.
+    """
+    try:
+        response = controller.client.connection.last_response
+    except AttributeError:  # a different sdk version, or a stand-in in a test
+        return None
+    status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) and status != 200 else None
+
+
+def clear_last_response(controller: Any) -> None:
+    """Forget the sdk's last kept response, so last_http_status only sees the next request."""
+    with contextlib.suppress(AttributeError):  # a different sdk version, or a stand-in in a test
+        controller.client.connection.last_response = None
+
+
 def create_controller(url: str, username: str, password: str) -> IHCController:
     """Build the sdk's controller, with its HTTP timeout. Call it in an executor.
 
@@ -123,6 +159,7 @@ class IHCConnection:
         The timeout here bounds the wait for an executor slot; the request itself is bounded by the
         HTTP timeout set in apply_http_timeout, because a running executor job cannot be cancelled.
         """
+        clear_last_response(self._controller)
         try:
             async with asyncio.timeout(CONNECT_TIMEOUT):
                 authenticated = await self.hass.async_add_executor_job(self._controller.authenticate)
@@ -138,6 +175,16 @@ class IHCConnection:
                 raise IHCConnectError(
                     f"Could not reach the IHC controller at {self.url}: {transport_error}"
                 ) from transport_error
+            status = last_http_status(self._controller)
+            if status is not None:
+                # Something answered, but not with a login reply, so the password was never judged.
+                _LOGGER.warning(
+                    "The login to %s was answered with HTTP %s, not an IHC login reply. Check the address; "
+                    "controllers with firmware older than 2.7 may need a firmware update",
+                    self.url,
+                    status,
+                )
+                raise IHCBadResponseError(f"{self.url} answered the login with HTTP {status}", status)
             raise IHCAuthError("The IHC controller refused the username or password")
         self.info = await self.hass.async_add_executor_job(self._controller.client.get_system_info) or {}
         return self.info

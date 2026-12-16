@@ -58,6 +58,8 @@ genbruger `ihcsdk` til SOAP-transporten og lægger en model ovenpå.
   konkluderet, og intet produkt viser — alarmen tilkoblet), controllerens logik navngivet med rum og
   blok, enums delt i opsætning (deaktiveret) og tilstand (aktiv), Schneider Electric som producent,
   og pytest i CI. Det sidste hul fra hans første feature-liste er lukket.
+- **v0.9.4** — en gammel controller (2.6.122) blev meldt som «forkert kode»: ihcsdk lader et HTTP-fejlsvar på login
+  se ud som et afvist login. Nu får det sin egen fejl og en advarsel med status i loggen.
 - **v0.9.3** — HA 2026.11 gjorde `DeviceInfo` til en dataclass uden `|`, og alle produkt-entiteter
   stod som «unavailable» i forfatterens eget hus efter opdateringen. Fanget af loggen, ikke af CI,
   for testpakken til 2026.11 var ikke udkommet.
